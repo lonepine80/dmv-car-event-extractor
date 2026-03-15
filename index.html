@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DMV Cars & Coffee — Event Parser</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #ffffff;
+    --bg-secondary: #f5f5f4;
+    --bg-tertiary: #eeede9;
+    --text: #1a1a18;
+    --text-secondary: #6b6b67;
+    --text-tertiary: #9b9b97;
+    --border: rgba(0,0,0,0.12);
+    --border-mid: rgba(0,0,0,0.2);
+    --radius-md: 8px;
+    --radius-lg: 12px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1c1c1a;
+      --bg-secondary: #2a2a28;
+      --bg-tertiary: #333330;
+      --text: #f0ede8;
+      --text-secondary: #a0a09a;
+      --text-tertiary: #6a6a64;
+      --border: rgba(255,255,255,0.12);
+      --border-mid: rgba(255,255,255,0.22);
+    }
+  }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: var(--bg-tertiary); color: var(--text); min-height: 100vh; }
+  .page { max-width: 780px; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+  .site-header { margin-bottom: 2rem; padding-bottom: 1.25rem; border-bottom: 0.5px solid var(--border); }
+  .site-header h1 { font-size: 20px; font-weight: 600; color: var(--text); }
+  .site-header p { font-size: 14px; color: var(--text-secondary); margin-top: 4px; }
+  .api-bar { background: var(--bg); border: 0.5px solid var(--border); border-radius: var(--radius-lg); padding: 14px 16px; margin-bottom: 1.5rem; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .api-bar label { font-size: 13px; font-weight: 500; color: var(--text-secondary); white-space: nowrap; }
+  .api-bar input { flex: 1; min-width: 200px; padding: 7px 10px; border: 0.5px solid var(--border); border-radius: var(--radius-md); font-size: 13px; font-family: monospace; background: var(--bg-secondary); color: var(--text); }
+  .api-status { font-size: 12px; padding: 3px 9px; border-radius: 99px; white-space: nowrap; }
+  .api-ok { background: #EAF3DE; color: #3B6D11; }
+  .api-missing { background: #FCEBEB; color: #A32D2D; }
+  .card { background: var(--bg); border: 0.5px solid var(--border); border-radius: var(--radius-lg); padding: 1.25rem; margin-bottom: 1.25rem; }
+  .card-title { font-size: 15px; font-weight: 500; margin-bottom: 1rem; }
+  .tabs { display: flex; border-bottom: 0.5px solid var(--border); margin-bottom: 1rem; }
+  .tab { padding: 8px 16px; font-size: 14px; cursor: pointer; border-bottom: 2px solid transparent; color: var(--text-secondary); background: none; border-top: none; border-left: none; border-right: none; }
+  .tab.active { color: var(--text); border-bottom-color: var(--text); font-weight: 500; }
+  .drop-zone { border: 1.5px dashed var(--border-mid); border-radius: var(--radius-lg); padding: 1.5rem; text-align: center; cursor: pointer; background: var(--bg-secondary); transition: border-color 0.15s; }
+  .drop-zone:hover, .drop-zone.dragover { border-color: var(--text-secondary); }
+  .drop-zone p { font-size: 14px; color: var(--text-secondary); }
+  .drop-zone .sub { font-size: 12px; color: var(--text-tertiary); margin-top: 4px; }
+  textarea { width: 100%; min-height: 110px; resize: vertical; border: 0.5px solid var(--border); border-radius: var(--radius-md); padding: 10px 12px; font-size: 14px; font-family: inherit; color: var(--text); background: var(--bg-secondary); }
+  textarea::placeholder { color: var(--text-tertiary); }
+  .btn { padding: 9px 18px; border-radius: var(--radius-md); font-size: 14px; font-weight: 500; cursor: pointer; border: none; transition: opacity 0.15s; }
+  .btn-primary { background: var(--text); color: var(--bg); }
+  .btn-primary:hover { opacity: 0.85; }
+  .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn-ghost { background: none; border: 0.5px solid var(--border-mid); color: var(--text); }
+  .btn-ghost:hover { background: var(--bg-secondary); }
+  .btn-danger { background: none; border: 0.5px solid #F09595; color: #A32D2D; }
+  .btn-sm { padding: 6px 12px; font-size: 13px; }
+  .queue-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .queue-header h2 { font-size: 16px; font-weight: 500; }
+  .badge { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; font-size: 11px; font-weight: 500; background: var(--bg-secondary); color: var(--text-secondary); margin-left: 6px; }
+  .summary-bar { display: flex; gap: 16px; padding: 10px 14px; background: var(--bg-secondary); border-radius: var(--radius-md); margin-bottom: 1rem; flex-wrap: wrap; }
+  .sb-item { font-size: 13px; color: var(--text-secondary); }
+  .sb-item strong { color: var(--text); font-weight: 500; }
+  .queue-item { border: 0.5px solid var(--border); border-radius: var(--radius-lg); margin-bottom: 10px; overflow: hidden; background: var(--bg); }
+  .qi-header { display: flex; align-items: center; gap: 10px; padding: 10px 14px; cursor: pointer; }
+  .qi-thumb { width: 36px; height: 36px; border-radius: var(--radius-md); object-fit: cover; flex-shrink: 0; }
+  .qi-thumb-icon { width: 36px; height: 36px; border-radius: var(--radius-md); background: var(--bg-secondary); display: flex; align-items: center; justify-content: center; font-size: 16px; flex-shrink: 0; }
+  .qi-info { flex: 1; min-width: 0; }
+  .qi-title { font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .qi-sub { font-size: 12px; color: var(--text-tertiary); margin-top: 2px; }
+  .status-pill { font-size: 11px; padding: 3px 9px; border-radius: 99px; white-space: nowrap; flex-shrink: 0; }
+  .s-pending { background: var(--bg-secondary); color: var(--text-secondary); }
+  .s-processing { background: #FAEEDA; color: #854F0B; }
+  .s-done { background: #EAF3DE; color: #3B6D11; }
+  .s-dupe { background: #FCEBEB; color: #A32D2D; }
+  .s-error { background: #FCEBEB; color: #A32D2D; }
+  .qi-remove { padding: 4px 8px; font-size: 12px; color: var(--text-tertiary); background: none; border: 0.5px solid var(--border); border-radius: var(--radius-md); cursor: pointer; flex-shrink: 0; }
+  .qi-body { border-top: 0.5px solid var(--border); padding: 14px; }
+  .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .form-group { display: flex; flex-direction: column; gap: 3px; }
+  .form-group.full { grid-column: 1 / -1; }
+  label { font-size: 11px; color: var(--text-secondary); font-weight: 500; letter-spacing: 0.03em; text-transform: uppercase; }
+  .form-group input, .form-group select, .form-group textarea { padding: 7px 9px; font-size: 13px; border: 0.5px solid var(--border); border-radius: var(--radius-md); background: var(--bg-secondary); color: var(--text); font-family: inherit; }
+  .form-group textarea { min-height: 64px; resize: vertical; }
+  .conf-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-left: 5px; vertical-align: middle; }
+  .cd-high { background: #639922; }
+  .cd-med { background: #BA7517; }
+  .cd-low { background: #E24B4A; }
+  .dupe-alert { background: #FCEBEB; border: 0.5px solid #F09595; border-radius: var(--radius-md); padding: 10px 13px; margin-bottom: 12px; font-size: 13px; color: #A32D2D; }
+  .qi-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; align-items: center; }
+  .empty-queue { text-align: center; padding: 2.5rem; border: 1.5px dashed var(--border); border-radius: var(--radius-lg); }
+  .empty-queue p { font-size: 14px; color: var(--text-tertiary); }
+  .spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid rgba(0,0,0,0.15); border-top-color: var(--text); border-radius: 50%; animation: spin 0.6s linear infinite; vertical-align: middle; margin-right: 4px; }
+  .spinner-white { border-color: rgba(255,255,255,0.3); border-top-color: white; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .notice { font-size: 12px; color: var(--text-tertiary); margin-top: 10px; }
+  #fileInput { display: none; }
+  a.btn { text-decoration: none; display: inline-flex; align-items: center; }
+  @media (max-width: 520px) {
+    .form-grid { grid-template-columns: 1fr; }
+    .form-group.full { grid-column: 1; }
+    .api-bar { flex-direction: column; align-items: flex-start; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <div class="site-header">
+    <h1>DMV Cars &amp; Coffee — Event Parser</h1>
+    <p>Add events from text posts or flyer images, extract details with AI, detect duplicates, then submit.</p>
+  </div>
+
+  <div class="api-bar">
+    <label>Anthropic API Key</label>
+    <input type="password" id="apiKey" placeholder="sk-ant-..." oninput="updateApiStatus()">
+    <span class="api-status api-missing" id="apiStatus">Key required</span>
+  </div>
+
+  <div class="card">
+    <div class="card-title">Add event</div>
+    <div class="tabs">
+      <button class="tab active" onclick="switchTab('text',this)">Paste text</button>
+      <button class="tab" onclick="switchTab('image',this)">Upload flyer</button>
+    </div>
+    <div id="tab-text">
+      <textarea id="pasteArea" placeholder="Paste a Facebook post, event description, or any text about the event..."></textarea>
+      <button class="btn btn-primary" style="margin-top:10px;" onclick="addTextItem()">Add to queue</button>
+    </div>
+    <div id="tab-image" style="display:none;">
+      <div class="drop-zone" id="dropZone" onclick="document.getElementById('fileInput').click()">
+        <p>Drop a flyer image here, or click to upload</p>
+        <p class="sub">JPG, PNG, WebP — digital flyers, screenshots, photos of posters</p>
+      </div>
+      <input type="file" id="fileInput" accept="image/*" onchange="addImageItem(this.files[0])">
+    </div>
+  </div>
+
+  <div>
+    <div class="queue-header">
+      <h2>Queue <span class="badge" id="queueCount">0</span></h2>
+      <button class="btn btn-primary" id="processAllBtn" onclick="processAll()" disabled>Process all</button>
+    </div>
+    <div class="summary-bar" id="summaryBar" style="display:none;">
+      <span class="sb-item"><strong id="sbDone">0</strong> ready</span>
+      <span class="sb-item"><strong id="sbDupe">0</strong> possible duplicates</span>
+      <span class="sb-item"><strong id="sbPending">0</strong> pending</span>
+    </div>
+    <div id="queueList"></div>
+  </div>
+
+</div>
+
+<script>
+let queue = [];
+let nextId = 1;
+let processing = false;
+
+function getApiKey() { return document.getElementById('apiKey').value.trim(); }
+
+function updateApiStatus() {
+  const key = getApiKey();
+  const el = document.getElementById('apiStatus');
+  if (key.startsWith('sk-ant-') || key.startsWith('sk-')) {
+    el.textContent = 'Key set'; el.className = 'api-status api-ok';
+  } else {
+    el.textContent = 'Key required'; el.className = 'api-status api-missing';
+  }
+}
+
+function switchTab(tab, el) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  el.classList.add('active');
+  document.getElementById('tab-text').style.display = tab === 'text' ? '' : 'none';
+  document.getElementById('tab-image').style.display = tab === 'image' ? '' : 'none';
+}
+
+function addTextItem() {
+  const txt = document.getElementById('pasteArea').value.trim();
+  if (!txt) return;
+  queue.push({ id: nextId++, type: 'text', raw: txt, image: null, imageMime: null, status: 'pending', data: null, dupeOf: null, expanded: false });
+  document.getElementById('pasteArea').value = '';
+  renderQueue();
+}
+
+function addImageItem(file) {
+  if (!file || !file.type.startsWith('image/')) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    const b64 = e.target.result.split(',')[1];
+    queue.push({ id: nextId++, type: 'image', raw: file.name, image: b64, imageMime: file.type, status: 'pending', data: null, dupeOf: null, expanded: false });
+    document.getElementById('fileInput').value = '';
+    renderQueue();
+  };
+  reader.readAsDataURL(file);
+}
+
+function removeItem(id) { queue = queue.filter(i => i.id !== id); renderQueue(); }
+
+function toggleExpand(id) { const item = queue.find(i => i.id === id); if (item) item.expanded = !item.expanded; renderQueue(); }
+
+function markNotDupe(id) { const item = queue.find(i => i.id === id); if (item) { item.dupeOf = null; item.status = 'done'; renderQueue(); } }
+
+async function processAll() {
+  if (processing) return;
+  if (!getApiKey()) { alert('Please enter your Anthropic API key first.'); return; }
+  const pending = queue.filter(i => i.status === 'pending');
+  if (!pending.length) return;
+  processing = true;
+  const btn = document.getElementById('processAllBtn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner spinner-white"></span> Processing...';
+  for (const item of pending) {
+    if (!queue.includes(item)) continue; // may have been removed
+    item.status = 'processing'; renderQueue();
+    try {
+      const results = await extractEvents(item);
+      expandItemIntoQueue(item, results);
+    } catch(e) { item.status = 'error'; }
+    renderQueue();
+  }
+  processing = false;
+  btn.disabled = false;
+  btn.textContent = 'Process all';
+  renderQueue();
+}
+
+async function processSingle(id) {
+  if (!getApiKey()) { alert('Please enter your Anthropic API key first.'); return; }
+  const item = queue.find(i => i.id === id);
+  if (!item || item.status === 'processing') return;
+  item.status = 'processing'; renderQueue();
+  try {
+    const results = await extractEvents(item);
+    expandItemIntoQueue(item, results);
+  } catch(e) { item.status = 'error'; }
+  renderQueue();
+}
+
+function expandItemIntoQueue(item, results) {
+  if (!results || !results.length) { item.status = 'error'; return; }
+  if (results.length === 1) {
+    item.data = results[0];
+    item.dupeOf = findDuplicate(item);
+    item.status = item.dupeOf ? 'dupe' : 'done';
+    item.expanded = true;
+  } else {
+    // Replace this queue item with one item per date
+    const idx = queue.indexOf(item);
+    const newItems = results.map(d => ({
+      id: nextId++, type: item.type, raw: item.raw,
+      image: item.image, imageMime: item.imageMime,
+      status: 'done', data: d, dupeOf: null, expanded: false,
+      splitFrom: item.id
+    }));
+    queue.splice(idx, 1, ...newItems);
+    // Run dupe check across all new items
+    newItems.forEach(ni => { ni.dupeOf = findDuplicate(ni); if (ni.dupeOf) ni.status = 'dupe'; });
+    // Show a toast/notice
+    showNotice(`Split into ${results.length} events — one per date found.`);
+  }
+}
+
+function showNotice(msg) {
+  let el = document.getElementById('splitNotice');
+  if (!el) { el = document.createElement('div'); el.id = 'splitNotice'; el.style.cssText = 'font-size:13px;color:var(--text-secondary);background:var(--bg-secondary);border:0.5px solid var(--border);border-radius:var(--radius-md);padding:8px 13px;margin-bottom:10px;'; document.getElementById('queueList').before(el); }
+  el.textContent = msg;
+  setTimeout(() => el.remove(), 6000);
+}
+
+async function extractEvents(item) {
+  const userContent = [];
+  if (item.image) userContent.push({ type: 'image', source: { type: 'base64', media_type: item.imageMime, data: item.image } });
+  const schema = `{"event_name":"","venue_name":"","address":"","region":"","day_of_week":"","schedule_type":"","which_weeks":[],"custom_schedule":"","start_time":"","end_time":"","expected_cars":"","vibe":[],"registration_required":"","website":"","instagram":"","facebook":"","description":"","specific_date":"","confidence":{"event_name":"","venue_name":"","address":"","region":"","day_of_week":"","schedule_type":"","start_time":"","end_time":""}}`;
+  userContent.push({ type: 'text', text: `Extract car meet / cars-and-coffee event details from the content below.
+
+IMPORTANT: If the content lists MULTIPLE specific dates (e.g. "April 5, May 3, June 7, July 12..."), return a JSON ARRAY with one object per date. Each object should have all shared fields (venue, time, etc.) copied across, with the specific_date field set to that date (e.g. "April 5, 2025") and the day_of_week set correctly for that date. If there is only one event or a recurring schedule, return a JSON ARRAY with a single object.
+
+Return ONLY a valid JSON array (no markdown, no backticks). Each element follows this schema:
+${schema}
+
+Rules:
+- Region: Northern Virginia, Virginia (other), Maryland, Washington DC, Pennsylvania, or Other
+- Day of week: Monday–Sunday
+- Schedule type: Every week, Every other week, Specific week(s) of month, Custom/Other, or One-time
+- specific_date: fill in for one-time or individually listed dates (e.g. "May 3, 2025"), leave blank for recurring
+- Confidence values: high/medium/low
+- Leave unknowns as empty string or empty array
+
+${item.type === 'text' ? 'Content:\n' + item.raw : 'Extract from the image only.'}` });
+
+  const resp = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-api-key': getApiKey(), 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-calls': 'true' },
+    body: JSON.stringify({ model: 'claude-sonnet-4-20250514', max_tokens: 4000, messages: [{ role: 'user', content: userContent }] })
+  });
+  if (!resp.ok) { const err = await resp.json(); throw new Error(err.error?.message || 'API error'); }
+  const data = await resp.json();
+  const raw = data.content.map(b => b.text || '').join('');
+  const parsed = JSON.parse(raw.replace(/```json|```/g,'').trim());
+  return Array.isArray(parsed) ? parsed : [parsed];
+}
+
+function findDuplicate(item) {
+  if (!item.data) return null;
+  const d = item.data;
+  for (const other of queue) {
+    if (other.id === item.id || !other.data || other.status === 'error') continue;
+    const od = other.data;
+    const nameMatch = d.event_name && od.event_name && norm(d.event_name) === norm(od.event_name);
+    const venueMatch = d.venue_name && od.venue_name && norm(d.venue_name) === norm(od.venue_name);
+    const dayMatch = d.day_of_week && od.day_of_week && d.day_of_week === od.day_of_week;
+    if (nameMatch || (venueMatch && dayMatch)) return other.id;
+  }
+  return null;
+}
+
+function norm(s) { return (s||'').toLowerCase().replace(/[^a-z0-9]/g,''); }
+function esc(s) { return String(s||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+function copyItem(id) {
+  const item = queue.find(i => i.id === id); if (!item || !item.data) return;
+  const fields = [['Event name','event_name'],['Venue name','venue_name'],['Address','address'],['Region','region'],['Day of week','day'],['Schedule type','sched'],['Start time','start'],['End time','end'],['Expected cars','cars'],['Vibe','vibe'],['Registration required','reg'],['Website','web'],['Instagram','ig'],['Facebook','fb'],['Description','desc']];
+  const lines = fields.map(([label, fld]) => { const el = document.getElementById('f_'+id+'_'+fld); const val = el ? (el.tagName==='SELECT' ? el.options[el.selectedIndex]?.value : el.value) : ''; return val ? `${label}: ${val}` : null; }).filter(Boolean).join('\n');
+  navigator.clipboard.writeText(lines).then(() => alert('Copied to clipboard!'));
+}
+
+function renderQueue() {
+  document.getElementById('queueCount').textContent = queue.length;
+  const hasPending = queue.some(i => i.status === 'pending');
+  const btn = document.getElementById('processAllBtn');
+  if (!processing) { btn.disabled = !hasPending; if (!processing && btn.textContent !== 'Process all') btn.textContent = 'Process all'; }
+
+  const done = queue.filter(i => i.status==='done').length;
+  const dupes = queue.filter(i => i.status==='dupe').length;
+  const pending = queue.filter(i => i.status==='pending').length;
+  const bar = document.getElementById('summaryBar');
+  if (queue.length > 0) {
+    bar.style.display = 'flex';
+    document.getElementById('sbDone').textContent = done;
+    document.getElementById('sbDupe').textContent = dupes;
+    document.getElementById('sbPending').textContent = pending;
+  } else bar.style.display = 'none';
+
+  const list = document.getElementById('queueList');
+  if (!queue.length) { list.innerHTML = '<div class="empty-queue"><p>No events in queue yet. Add some above.</p></div>'; return; }
+
+  const regionOpts = ['Northern Virginia','Virginia (other)','Maryland','Washington DC','Pennsylvania','Other'];
+  const dayOpts = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+  const schedOpts = ['Every week','Every other week','Specific week(s) of month','Custom/Other'];
+
+  function sel(opts, val, fld, iid) { return `<select id="f_${iid}_${fld}">${opts.map(o=>`<option value="${esc(o)}"${o===val?' selected':''}>${esc(o)}</option>`).join('')}</select>`; }
+  function inp(val, fld, iid, ph='') { return `<input id="f_${iid}_${fld}" value="${esc(val)}" placeholder="${ph}">`; }
+  function cdot(fld, c) { if(!c||!c[fld]) return ''; const cls={high:'cd-high',medium:'cd-med',low:'cd-low'}[c[fld]]||''; return `<span class="conf-dot ${cls}" title="${c[fld]} confidence"></span>`; }
+
+  list.innerHTML = queue.map(item => {
+    const statusLabel = {pending:'Pending',processing:'Extracting…',done:'Ready',dupe:'Possible duplicate',error:'Error'}[item.status];
+    const statusClass = {pending:'s-pending',processing:'s-processing',done:'s-done',dupe:'s-dupe',error:'s-error'}[item.status];
+    const title = item.data?.event_name || (item.type==='image' ? item.raw : item.raw.substring(0,55)+(item.raw.length>55?'…':''));
+    const sub = item.data ? [item.data.specific_date || item.data.day_of_week, item.data.venue_name, item.data.start_time].filter(Boolean).join(' · ') : (item.type==='image'?'Image flyer':'Text post');
+    const thumbHtml = item.type==='image' && item.image ? `<img class="qi-thumb" src="data:${item.imageMime};base64,${item.image}">` : `<div class="qi-thumb-icon">${item.type==='image'?'🖼':'📋'}</div>`;
+    const chevron = (item.data||item.status==='error') ? `<span style="font-size:11px;color:var(--text-tertiary);margin-left:4px;">${item.expanded?'▲':'▼'}</span>` : '';
+
+    let bodyHtml = '';
+    if (item.expanded && item.data) {
+      const d = item.data; const c = d.confidence||{}; const iid = item.id;
+      const dupeWarn = item.dupeOf ? `<div class="dupe-alert"><strong>Possible duplicate</strong> — similar to queue item #${item.dupeOf}. Review both before submitting.</div>` : '';
+      bodyHtml = `<div class="qi-body">
+        ${dupeWarn}
+        <div class="form-grid">
+          <div class="form-group"><label>Event name ${cdot('event_name',c)}</label>${inp(d.event_name,'event_name',iid)}</div>
+          <div class="form-group"><label>Venue name ${cdot('venue_name',c)}</label>${inp(d.venue_name,'venue_name',iid)}</div>
+          <div class="form-group full"><label>Address ${cdot('address',c)}</label>${inp(d.address,'address',iid)}</div>
+          <div class="form-group"><label>Region ${cdot('region',c)}</label>${sel(regionOpts,d.region,'region',iid)}</div>
+          <div class="form-group"><label>Day of week ${cdot('day_of_week',c)}</label>${sel(dayOpts,d.day_of_week,'day',iid)}</div>
+          <div class="form-group"><label>Schedule type ${cdot('schedule_type',c)}</label>${sel(schedOpts,d.schedule_type,'sched',iid)}</div>
+          <div class="form-group"><label>Start time ${cdot('start_time',c)}</label>${inp(d.start_time,'start',iid,'7:00 AM')}</div>
+          <div class="form-group"><label>End time ${cdot('end_time',c)}</label>${inp(d.end_time,'end',iid,'10:00 AM')}</div>
+          <div class="form-group"><label>Expected cars</label>${inp(d.expected_cars,'cars',iid)}</div>
+          <div class="form-group"><label>Registration</label><select id="f_${iid}_reg"><option${(d.registration_required||'No')==='No'?' selected':''}>No</option><option${d.registration_required==='Yes'?' selected':''}>Yes</option></select></div>
+          <div class="form-group full"><label>Vibe / atmosphere</label>${inp(Array.isArray(d.vibe)?d.vibe.join(', '):(d.vibe||''),'vibe',iid)}</div>
+          <div class="form-group"><label>Website</label>${inp(d.website,'web',iid)}</div>
+          <div class="form-group"><label>Instagram</label>${inp(d.instagram,'ig',iid)}</div>
+          <div class="form-group full"><label>Facebook</label>${inp(d.facebook,'fb',iid)}</div>
+          <div class="form-group full"><label>Description</label><textarea id="f_${iid}_desc">${esc(d.description)}</textarea></div>
+          ${d.specific_date ? `<div class="form-group full"><label>Specific date</label>${inp(d.specific_date,'specific_date',iid,'e.g. May 3, 2025')}</div>` : ''}
+        </div>
+        <div class="qi-actions">
+          <a class="btn btn-primary btn-sm" href="https://dmv-cars-coffee.netlify.app/#submit" target="_blank">Open submission form ↗</a>
+          <button class="btn btn-ghost btn-sm" onclick="copyItem(${iid})">Copy fields</button>
+          ${item.status==='dupe'?`<button class="btn btn-ghost btn-sm" onclick="markNotDupe(${iid})">Not a duplicate</button>`:''}
+          <button class="btn btn-danger btn-sm" onclick="removeItem(${iid})">Remove</button>
+        </div>
+        <p class="notice">Confidence dots: <span class="conf-dot cd-high"></span> high &nbsp; <span class="conf-dot cd-med"></span> medium &nbsp; <span class="conf-dot cd-low"></span> low — check low-confidence fields before submitting.</p>
+      </div>`;
+    } else if (item.expanded && item.status==='error') {
+      bodyHtml = `<div class="qi-body"><p style="font-size:13px;color:var(--text-secondary);">Could not extract event data. Check your API key or try again.</p>
+        <div class="qi-actions"><button class="btn btn-ghost btn-sm" onclick="processSingle(${item.id})">Retry</button><button class="btn btn-danger btn-sm" onclick="removeItem(${item.id})">Remove</button></div></div>`;
+    }
+
+    return `<div class="queue-item">
+      <div class="qi-header" onclick="toggleExpand(${item.id})">
+        ${thumbHtml}
+        <div class="qi-info"><div class="qi-title">${esc(title)} ${chevron}</div><div class="qi-sub">${esc(sub)}</div></div>
+        <span class="status-pill ${statusClass}">${item.status==='processing'?'<span class="spinner"></span>':''}${statusLabel}</span>
+        ${item.status==='pending'?`<button class="btn btn-ghost btn-sm" style="font-size:12px;" onclick="event.stopPropagation();processSingle(${item.id})">Extract</button>`:''}
+        <button class="qi-remove" onclick="event.stopPropagation();removeItem(${item.id})">✕</button>
+      </div>${bodyHtml}</div>`;
+  }).join('');
+}
+
+const dz = document.getElementById('dropZone');
+dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
+dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('dragover'); if(e.dataTransfer.files[0]) addImageItem(e.dataTransfer.files[0]); });
+
+renderQueue();
+</script>
+</body>
+</html>
