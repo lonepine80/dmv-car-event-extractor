@@ -183,7 +183,7 @@ function switchTab(tab, el) {
 function addTextItem() {
   const txt = document.getElementById('pasteArea').value.trim();
   if (!txt) return;
-  queue.push({ id: nextId++, type: 'text', raw: txt, image: null, imageMime: null, status: 'pending', data: null, dupeOf: null, expanded: false });
+  queue.push({ id: nextId++, type: 'text', raw: txt, image: null, imageMime: null, status: 'pending', data: null, dupeOf: null, errorMsg: null, expanded: false });
   document.getElementById('pasteArea').value = '';
   renderQueue();
 }
@@ -193,7 +193,7 @@ function addImageItem(file) {
   const reader = new FileReader();
   reader.onload = e => {
     const b64 = e.target.result.split(',')[1];
-    queue.push({ id: nextId++, type: 'image', raw: file.name, image: b64, imageMime: file.type, status: 'pending', data: null, dupeOf: null, expanded: false });
+    queue.push({ id: nextId++, type: 'image', raw: file.name, image: b64, imageMime: file.type, status: 'pending', data: null, dupeOf: null, errorMsg: null, expanded: false });
     document.getElementById('fileInput').value = '';
     renderQueue();
   };
@@ -201,9 +201,7 @@ function addImageItem(file) {
 }
 
 function removeItem(id) { queue = queue.filter(i => i.id !== id); renderQueue(); }
-
 function toggleExpand(id) { const item = queue.find(i => i.id === id); if (item) item.expanded = !item.expanded; renderQueue(); }
-
 function markNotDupe(id) { const item = queue.find(i => i.id === id); if (item) { item.dupeOf = null; item.status = 'done'; renderQueue(); } }
 
 async function processAll() {
@@ -216,12 +214,16 @@ async function processAll() {
   btn.disabled = true;
   btn.innerHTML = '<span class="spinner spinner-white"></span> Processing...';
   for (const item of pending) {
-    if (!queue.includes(item)) continue; // may have been removed
+    if (!queue.includes(item)) continue;
     item.status = 'processing'; renderQueue();
     try {
       const results = await extractEvents(item);
       expandItemIntoQueue(item, results);
-    } catch(e) { item.status = 'error'; }
+    } catch(e) {
+      item.status = 'error';
+      item.errorMsg = e.message || 'Unknown error';
+      item.expanded = true;
+    }
     renderQueue();
   }
   processing = false;
@@ -234,75 +236,85 @@ async function processSingle(id) {
   if (!getApiKey()) { alert('Please enter your Anthropic API key first.'); return; }
   const item = queue.find(i => i.id === id);
   if (!item || item.status === 'processing') return;
-  item.status = 'processing'; renderQueue();
+  item.status = 'processing'; item.errorMsg = null; renderQueue();
   try {
     const results = await extractEvents(item);
     expandItemIntoQueue(item, results);
-  } catch(e) { item.status = 'error'; }
+  } catch(e) {
+    item.status = 'error';
+    item.errorMsg = e.message || 'Unknown error';
+    item.expanded = true;
+  }
   renderQueue();
 }
 
 function expandItemIntoQueue(item, results) {
-  if (!results || !results.length) { item.status = 'error'; return; }
+  if (!results || !results.length) { item.status = 'error'; item.errorMsg = 'No data returned'; return; }
   if (results.length === 1) {
     item.data = results[0];
     item.dupeOf = findDuplicate(item);
     item.status = item.dupeOf ? 'dupe' : 'done';
     item.expanded = true;
   } else {
-    // Replace this queue item with one item per date
     const idx = queue.indexOf(item);
     const newItems = results.map(d => ({
       id: nextId++, type: item.type, raw: item.raw,
       image: item.image, imageMime: item.imageMime,
-      status: 'done', data: d, dupeOf: null, expanded: false,
-      splitFrom: item.id
+      status: 'done', data: d, dupeOf: null, errorMsg: null, expanded: false
     }));
     queue.splice(idx, 1, ...newItems);
-    // Run dupe check across all new items
     newItems.forEach(ni => { ni.dupeOf = findDuplicate(ni); if (ni.dupeOf) ni.status = 'dupe'; });
-    // Show a toast/notice
-    showNotice(`Split into ${results.length} events — one per date found.`);
+    showNotice('Split into ' + results.length + ' events — one per date found.');
   }
 }
 
 function showNotice(msg) {
   let el = document.getElementById('splitNotice');
-  if (!el) { el = document.createElement('div'); el.id = 'splitNotice'; el.style.cssText = 'font-size:13px;color:var(--text-secondary);background:var(--bg-secondary);border:0.5px solid var(--border);border-radius:var(--radius-md);padding:8px 13px;margin-bottom:10px;'; document.getElementById('queueList').before(el); }
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'splitNotice';
+    el.style.cssText = 'font-size:13px;color:var(--text-secondary);background:var(--bg-secondary);border:0.5px solid var(--border);border-radius:var(--radius-md);padding:8px 13px;margin-bottom:10px;';
+    document.getElementById('queueList').before(el);
+  }
   el.textContent = msg;
-  setTimeout(() => el.remove(), 6000);
+  setTimeout(() => { if (el.parentNode) el.remove(); }, 6000);
 }
 
 async function extractEvents(item) {
   const userContent = [];
   if (item.image) userContent.push({ type: 'image', source: { type: 'base64', media_type: item.imageMime, data: item.image } });
-  const schema = `{"event_name":"","venue_name":"","address":"","region":"","day_of_week":"","schedule_type":"","which_weeks":[],"custom_schedule":"","start_time":"","end_time":"","expected_cars":"","vibe":[],"registration_required":"","website":"","instagram":"","facebook":"","description":"","specific_date":"","confidence":{"event_name":"","venue_name":"","address":"","region":"","day_of_week":"","schedule_type":"","start_time":"","end_time":""}}`;
-  userContent.push({ type: 'text', text: `Extract car meet / cars-and-coffee event details from the content below.
+  const schema = '{"event_name":"","venue_name":"","address":"","region":"","day_of_week":"","schedule_type":"","which_weeks":[],"custom_schedule":"","start_time":"","end_time":"","expected_cars":"","vibe":[],"registration_required":"","website":"","instagram":"","facebook":"","description":"","specific_date":"","confidence":{"event_name":"","venue_name":"","address":"","region":"","day_of_week":"","schedule_type":"","start_time":"","end_time":""}}';
+  const prompt = 'Extract car meet / cars-and-coffee event details from the content below.\n\nIMPORTANT: If the content lists MULTIPLE specific dates (e.g. "April 5, May 3, June 7..."), return a JSON ARRAY with one object per date. Each object should have all shared fields (venue, time, etc.) copied across, with specific_date set to that date and day_of_week set correctly for that date. If only one event or a recurring schedule, return a JSON ARRAY with a single object.\n\nReturn ONLY a valid JSON array, no markdown, no backticks. Each element: ' + schema + '\n\nRules:\n- Region: Northern Virginia, Virginia (other), Maryland, Washington DC, Pennsylvania, or Other\n- Day of week: Monday-Sunday\n- Schedule type: Every week, Every other week, Specific week(s) of month, Custom/Other, or One-time\n- specific_date: fill in for individually listed dates (e.g. "May 3, 2025"), leave blank for recurring\n- Confidence values: high/medium/low\n- Leave unknowns as empty string or empty array\n\n' + (item.type === 'text' ? 'Content:\n' + item.raw : 'Extract from the image only.');
+  userContent.push({ type: 'text', text: prompt });
 
-IMPORTANT: If the content lists MULTIPLE specific dates (e.g. "April 5, May 3, June 7, July 12..."), return a JSON ARRAY with one object per date. Each object should have all shared fields (venue, time, etc.) copied across, with the specific_date field set to that date (e.g. "April 5, 2025") and the day_of_week set correctly for that date. If there is only one event or a recurring schedule, return a JSON ARRAY with a single object.
+  let resp;
+  try {
+    resp = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': getApiKey(),
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-calls': 'true'
+      },
+      body: JSON.stringify({ model: 'claude-sonnet-4-20250514', max_tokens: 4000, messages: [{ role: 'user', content: userContent }] })
+    });
+  } catch(networkErr) {
+    throw new Error('Network error — check your connection or CORS settings.');
+  }
 
-Return ONLY a valid JSON array (no markdown, no backticks). Each element follows this schema:
-${schema}
-
-Rules:
-- Region: Northern Virginia, Virginia (other), Maryland, Washington DC, Pennsylvania, or Other
-- Day of week: Monday–Sunday
-- Schedule type: Every week, Every other week, Specific week(s) of month, Custom/Other, or One-time
-- specific_date: fill in for one-time or individually listed dates (e.g. "May 3, 2025"), leave blank for recurring
-- Confidence values: high/medium/low
-- Leave unknowns as empty string or empty array
-
-${item.type === 'text' ? 'Content:\n' + item.raw : 'Extract from the image only.'}` });
-
-  const resp = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-api-key': getApiKey(), 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-calls': 'true' },
-    body: JSON.stringify({ model: 'claude-sonnet-4-20250514', max_tokens: 4000, messages: [{ role: 'user', content: userContent }] })
-  });
-  if (!resp.ok) { const err = await resp.json(); throw new Error(err.error?.message || 'API error'); }
   const data = await resp.json();
+  if (!resp.ok) {
+    const msg = data?.error?.message || data?.error?.type || ('HTTP ' + resp.status);
+    throw new Error(msg);
+  }
   const raw = data.content.map(b => b.text || '').join('');
-  const parsed = JSON.parse(raw.replace(/```json|```/g,'').trim());
+  let parsed;
+  try {
+    parsed = JSON.parse(raw.replace(/```json|```/g, '').trim());
+  } catch(e) {
+    throw new Error('Could not parse API response as JSON.');
+  }
   return Array.isArray(parsed) ? parsed : [parsed];
 }
 
@@ -315,109 +327,126 @@ function findDuplicate(item) {
     const nameMatch = d.event_name && od.event_name && norm(d.event_name) === norm(od.event_name);
     const venueMatch = d.venue_name && od.venue_name && norm(d.venue_name) === norm(od.venue_name);
     const dayMatch = d.day_of_week && od.day_of_week && d.day_of_week === od.day_of_week;
-    if (nameMatch || (venueMatch && dayMatch)) return other.id;
+    const dateMatch = d.specific_date && od.specific_date && norm(d.specific_date) === norm(od.specific_date);
+    if (nameMatch && !dateMatch || (venueMatch && dayMatch && !dateMatch)) return other.id;
   }
   return null;
 }
 
-function norm(s) { return (s||'').toLowerCase().replace(/[^a-z0-9]/g,''); }
-function esc(s) { return String(s||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function norm(s) { return (s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+function esc(s) { return String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
 
 function copyItem(id) {
-  const item = queue.find(i => i.id === id); if (!item || !item.data) return;
-  const fields = [['Event name','event_name'],['Venue name','venue_name'],['Address','address'],['Region','region'],['Day of week','day'],['Schedule type','sched'],['Start time','start'],['End time','end'],['Expected cars','cars'],['Vibe','vibe'],['Registration required','reg'],['Website','web'],['Instagram','ig'],['Facebook','fb'],['Description','desc']];
-  const lines = fields.map(([label, fld]) => { const el = document.getElementById('f_'+id+'_'+fld); const val = el ? (el.tagName==='SELECT' ? el.options[el.selectedIndex]?.value : el.value) : ''; return val ? `${label}: ${val}` : null; }).filter(Boolean).join('\n');
+  const item = queue.find(i => i.id === id);
+  if (!item || !item.data) return;
+  const fields = [['Event name','event_name'],['Venue name','venue_name'],['Address','address'],['Region','region'],['Day of week','day'],['Schedule type','sched'],['Specific date','specific_date'],['Start time','start'],['End time','end'],['Expected cars','cars'],['Vibe','vibe'],['Registration required','reg'],['Website','web'],['Instagram','ig'],['Facebook','fb'],['Description','desc']];
+  const lines = fields.map(([label, fld]) => {
+    const el = document.getElementById('f_' + id + '_' + fld);
+    const val = el ? (el.tagName === 'SELECT' ? el.options[el.selectedIndex]?.value : el.value) : '';
+    return val ? label + ': ' + val : null;
+  }).filter(Boolean).join('\n');
   navigator.clipboard.writeText(lines).then(() => alert('Copied to clipboard!'));
 }
 
 function renderQueue() {
   document.getElementById('queueCount').textContent = queue.length;
-  const hasPending = queue.some(i => i.status === 'pending');
   const btn = document.getElementById('processAllBtn');
-  if (!processing) { btn.disabled = !hasPending; if (!processing && btn.textContent !== 'Process all') btn.textContent = 'Process all'; }
+  const hasPending = queue.some(i => i.status === 'pending');
+  if (!processing) { btn.disabled = !hasPending; btn.textContent = 'Process all'; }
 
-  const done = queue.filter(i => i.status==='done').length;
-  const dupes = queue.filter(i => i.status==='dupe').length;
-  const pending = queue.filter(i => i.status==='pending').length;
+  const done = queue.filter(i => i.status === 'done').length;
+  const dupes = queue.filter(i => i.status === 'dupe').length;
+  const pending = queue.filter(i => i.status === 'pending').length;
   const bar = document.getElementById('summaryBar');
   if (queue.length > 0) {
     bar.style.display = 'flex';
     document.getElementById('sbDone').textContent = done;
     document.getElementById('sbDupe').textContent = dupes;
     document.getElementById('sbPending').textContent = pending;
-  } else bar.style.display = 'none';
+  } else { bar.style.display = 'none'; }
 
   const list = document.getElementById('queueList');
   if (!queue.length) { list.innerHTML = '<div class="empty-queue"><p>No events in queue yet. Add some above.</p></div>'; return; }
 
   const regionOpts = ['Northern Virginia','Virginia (other)','Maryland','Washington DC','Pennsylvania','Other'];
   const dayOpts = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
-  const schedOpts = ['Every week','Every other week','Specific week(s) of month','Custom/Other'];
+  const schedOpts = ['Every week','Every other week','Specific week(s) of month','Custom/Other','One-time'];
 
-  function sel(opts, val, fld, iid) { return `<select id="f_${iid}_${fld}">${opts.map(o=>`<option value="${esc(o)}"${o===val?' selected':''}>${esc(o)}</option>`).join('')}</select>`; }
-  function inp(val, fld, iid, ph='') { return `<input id="f_${iid}_${fld}" value="${esc(val)}" placeholder="${ph}">`; }
-  function cdot(fld, c) { if(!c||!c[fld]) return ''; const cls={high:'cd-high',medium:'cd-med',low:'cd-low'}[c[fld]]||''; return `<span class="conf-dot ${cls}" title="${c[fld]} confidence"></span>`; }
+  function sel(opts, val, fld, iid) {
+    return '<select id="f_' + iid + '_' + fld + '">' + opts.map(o => '<option value="' + esc(o) + '"' + (o === val ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select>';
+  }
+  function inp(val, fld, iid, ph) {
+    return '<input id="f_' + iid + '_' + fld + '" value="' + esc(val) + '"' + (ph ? ' placeholder="' + ph + '"' : '') + '>';
+  }
+  function cdot(fld, c) {
+    if (!c || !c[fld]) return '';
+    const cls = { high: 'cd-high', medium: 'cd-med', low: 'cd-low' }[c[fld]] || '';
+    return '<span class="conf-dot ' + cls + '" title="' + c[fld] + ' confidence"></span>';
+  }
 
   list.innerHTML = queue.map(item => {
-    const statusLabel = {pending:'Pending',processing:'Extracting…',done:'Ready',dupe:'Possible duplicate',error:'Error'}[item.status];
-    const statusClass = {pending:'s-pending',processing:'s-processing',done:'s-done',dupe:'s-dupe',error:'s-error'}[item.status];
-    const title = item.data?.event_name || (item.type==='image' ? item.raw : item.raw.substring(0,55)+(item.raw.length>55?'…':''));
-    const sub = item.data ? [item.data.specific_date || item.data.day_of_week, item.data.venue_name, item.data.start_time].filter(Boolean).join(' · ') : (item.type==='image'?'Image flyer':'Text post');
-    const thumbHtml = item.type==='image' && item.image ? `<img class="qi-thumb" src="data:${item.imageMime};base64,${item.image}">` : `<div class="qi-thumb-icon">${item.type==='image'?'🖼':'📋'}</div>`;
-    const chevron = (item.data||item.status==='error') ? `<span style="font-size:11px;color:var(--text-tertiary);margin-left:4px;">${item.expanded?'▲':'▼'}</span>` : '';
+    const statusLabel = { pending: 'Pending', processing: 'Extracting…', done: 'Ready', dupe: 'Possible duplicate', error: 'Error' }[item.status];
+    const statusClass = { pending: 's-pending', processing: 's-processing', done: 's-done', dupe: 's-dupe', error: 's-error' }[item.status];
+    const title = item.data && item.data.event_name ? item.data.event_name : (item.type === 'image' ? item.raw : (item.raw.substring(0, 55) + (item.raw.length > 55 ? '…' : '')));
+    const sub = item.data ? [item.data.specific_date || item.data.day_of_week, item.data.venue_name, item.data.start_time].filter(Boolean).join(' · ') : (item.type === 'image' ? 'Image flyer' : 'Text post');
+    const thumbHtml = item.type === 'image' && item.image ? '<img class="qi-thumb" src="data:' + item.imageMime + ';base64,' + item.image + '">' : '<div class="qi-thumb-icon">' + (item.type === 'image' ? '🖼' : '📋') + '</div>';
+    const canExpand = item.data || item.status === 'error';
+    const chevron = canExpand ? '<span style="font-size:11px;color:var(--text-tertiary);margin-left:4px;">' + (item.expanded ? '▲' : '▼') + '</span>' : '';
 
     let bodyHtml = '';
     if (item.expanded && item.data) {
-      const d = item.data; const c = d.confidence||{}; const iid = item.id;
-      const dupeWarn = item.dupeOf ? `<div class="dupe-alert"><strong>Possible duplicate</strong> — similar to queue item #${item.dupeOf}. Review both before submitting.</div>` : '';
-      bodyHtml = `<div class="qi-body">
-        ${dupeWarn}
-        <div class="form-grid">
-          <div class="form-group"><label>Event name ${cdot('event_name',c)}</label>${inp(d.event_name,'event_name',iid)}</div>
-          <div class="form-group"><label>Venue name ${cdot('venue_name',c)}</label>${inp(d.venue_name,'venue_name',iid)}</div>
-          <div class="form-group full"><label>Address ${cdot('address',c)}</label>${inp(d.address,'address',iid)}</div>
-          <div class="form-group"><label>Region ${cdot('region',c)}</label>${sel(regionOpts,d.region,'region',iid)}</div>
-          <div class="form-group"><label>Day of week ${cdot('day_of_week',c)}</label>${sel(dayOpts,d.day_of_week,'day',iid)}</div>
-          <div class="form-group"><label>Schedule type ${cdot('schedule_type',c)}</label>${sel(schedOpts,d.schedule_type,'sched',iid)}</div>
-          <div class="form-group"><label>Start time ${cdot('start_time',c)}</label>${inp(d.start_time,'start',iid,'7:00 AM')}</div>
-          <div class="form-group"><label>End time ${cdot('end_time',c)}</label>${inp(d.end_time,'end',iid,'10:00 AM')}</div>
-          <div class="form-group"><label>Expected cars</label>${inp(d.expected_cars,'cars',iid)}</div>
-          <div class="form-group"><label>Registration</label><select id="f_${iid}_reg"><option${(d.registration_required||'No')==='No'?' selected':''}>No</option><option${d.registration_required==='Yes'?' selected':''}>Yes</option></select></div>
-          <div class="form-group full"><label>Vibe / atmosphere</label>${inp(Array.isArray(d.vibe)?d.vibe.join(', '):(d.vibe||''),'vibe',iid)}</div>
-          <div class="form-group"><label>Website</label>${inp(d.website,'web',iid)}</div>
-          <div class="form-group"><label>Instagram</label>${inp(d.instagram,'ig',iid)}</div>
-          <div class="form-group full"><label>Facebook</label>${inp(d.facebook,'fb',iid)}</div>
-          <div class="form-group full"><label>Description</label><textarea id="f_${iid}_desc">${esc(d.description)}</textarea></div>
-          ${d.specific_date ? `<div class="form-group full"><label>Specific date</label>${inp(d.specific_date,'specific_date',iid,'e.g. May 3, 2025')}</div>` : ''}
-        </div>
-        <div class="qi-actions">
-          <a class="btn btn-primary btn-sm" href="https://dmv-cars-coffee.netlify.app/#submit" target="_blank">Open submission form ↗</a>
-          <button class="btn btn-ghost btn-sm" onclick="copyItem(${iid})">Copy fields</button>
-          ${item.status==='dupe'?`<button class="btn btn-ghost btn-sm" onclick="markNotDupe(${iid})">Not a duplicate</button>`:''}
-          <button class="btn btn-danger btn-sm" onclick="removeItem(${iid})">Remove</button>
-        </div>
-        <p class="notice">Confidence dots: <span class="conf-dot cd-high"></span> high &nbsp; <span class="conf-dot cd-med"></span> medium &nbsp; <span class="conf-dot cd-low"></span> low — check low-confidence fields before submitting.</p>
-      </div>`;
-    } else if (item.expanded && item.status==='error') {
-      bodyHtml = `<div class="qi-body"><p style="font-size:13px;color:var(--text-secondary);">Could not extract event data. Check your API key or try again.</p>
-        <div class="qi-actions"><button class="btn btn-ghost btn-sm" onclick="processSingle(${item.id})">Retry</button><button class="btn btn-danger btn-sm" onclick="removeItem(${item.id})">Remove</button></div></div>`;
+      const d = item.data; const c = d.confidence || {}; const iid = item.id;
+      const dupeWarn = item.dupeOf ? '<div class="dupe-alert"><strong>Possible duplicate</strong> — similar to queue item #' + item.dupeOf + '. Review both before submitting.</div>' : '';
+      bodyHtml = '<div class="qi-body">' + dupeWarn +
+        '<div class="form-grid">' +
+        '<div class="form-group"><label>Event name ' + cdot('event_name', c) + '</label>' + inp(d.event_name, 'event_name', iid) + '</div>' +
+        '<div class="form-group"><label>Venue name ' + cdot('venue_name', c) + '</label>' + inp(d.venue_name, 'venue_name', iid) + '</div>' +
+        '<div class="form-group full"><label>Address ' + cdot('address', c) + '</label>' + inp(d.address, 'address', iid) + '</div>' +
+        '<div class="form-group"><label>Region ' + cdot('region', c) + '</label>' + sel(regionOpts, d.region, 'region', iid) + '</div>' +
+        '<div class="form-group"><label>Day of week ' + cdot('day_of_week', c) + '</label>' + sel(dayOpts, d.day_of_week, 'day', iid) + '</div>' +
+        '<div class="form-group"><label>Schedule type ' + cdot('schedule_type', c) + '</label>' + sel(schedOpts, d.schedule_type, 'sched', iid) + '</div>' +
+        (d.specific_date ? '<div class="form-group"><label>Specific date</label>' + inp(d.specific_date, 'specific_date', iid, 'e.g. May 3, 2025') + '</div>' : '') +
+        '<div class="form-group"><label>Start time ' + cdot('start_time', c) + '</label>' + inp(d.start_time, 'start', iid, '7:00 AM') + '</div>' +
+        '<div class="form-group"><label>End time ' + cdot('end_time', c) + '</label>' + inp(d.end_time, 'end', iid, '10:00 AM') + '</div>' +
+        '<div class="form-group"><label>Expected cars</label>' + inp(d.expected_cars, 'cars', iid) + '</div>' +
+        '<div class="form-group"><label>Registration</label><select id="f_' + iid + '_reg"><option' + ((d.registration_required || 'No') === 'No' ? ' selected' : '') + '>No</option><option' + (d.registration_required === 'Yes' ? ' selected' : '') + '>Yes</option></select></div>' +
+        '<div class="form-group full"><label>Vibe / atmosphere</label>' + inp(Array.isArray(d.vibe) ? d.vibe.join(', ') : (d.vibe || ''), 'vibe', iid) + '</div>' +
+        '<div class="form-group"><label>Website</label>' + inp(d.website, 'web', iid) + '</div>' +
+        '<div class="form-group"><label>Instagram</label>' + inp(d.instagram, 'ig', iid) + '</div>' +
+        '<div class="form-group full"><label>Facebook</label>' + inp(d.facebook, 'fb', iid) + '</div>' +
+        '<div class="form-group full"><label>Description</label><textarea id="f_' + iid + '_desc">' + esc(d.description) + '</textarea></div>' +
+        '</div>' +
+        '<div class="qi-actions">' +
+        '<a class="btn btn-primary btn-sm" href="https://dmv-cars-coffee.netlify.app/#submit" target="_blank">Open submission form ↗</a>' +
+        '<button class="btn btn-ghost btn-sm" onclick="copyItem(' + iid + ')">Copy fields</button>' +
+        (item.status === 'dupe' ? '<button class="btn btn-ghost btn-sm" onclick="markNotDupe(' + iid + ')">Not a duplicate</button>' : '') +
+        '<button class="btn btn-danger btn-sm" onclick="removeItem(' + iid + ')">Remove</button>' +
+        '</div>' +
+        '<p class="notice">Confidence dots: <span class="conf-dot cd-high"></span> high &nbsp; <span class="conf-dot cd-med"></span> medium &nbsp; <span class="conf-dot cd-low"></span> low</p>' +
+        '</div>';
+    } else if (item.expanded && item.status === 'error') {
+      bodyHtml = '<div class="qi-body">' +
+        '<p style="font-size:13px;color:#A32D2D;margin-bottom:8px;">Error: ' + esc(item.errorMsg || 'Could not extract event data.') + '</p>' +
+        '<p style="font-size:12px;color:var(--text-tertiary);margin-bottom:10px;">Check that your API key is correct and that you have credits in your Anthropic account.</p>' +
+        '<div class="qi-actions"><button class="btn btn-ghost btn-sm" onclick="processSingle(' + item.id + ')">Retry</button><button class="btn btn-danger btn-sm" onclick="removeItem(' + item.id + ')">Remove</button></div>' +
+        '</div>';
     }
 
-    return `<div class="queue-item">
-      <div class="qi-header" onclick="toggleExpand(${item.id})">
-        ${thumbHtml}
-        <div class="qi-info"><div class="qi-title">${esc(title)} ${chevron}</div><div class="qi-sub">${esc(sub)}</div></div>
-        <span class="status-pill ${statusClass}">${item.status==='processing'?'<span class="spinner"></span>':''}${statusLabel}</span>
-        ${item.status==='pending'?`<button class="btn btn-ghost btn-sm" style="font-size:12px;" onclick="event.stopPropagation();processSingle(${item.id})">Extract</button>`:''}
-        <button class="qi-remove" onclick="event.stopPropagation();removeItem(${item.id})">✕</button>
-      </div>${bodyHtml}</div>`;
+    return '<div class="queue-item">' +
+      '<div class="qi-header" onclick="toggleExpand(' + item.id + ')">' +
+      thumbHtml +
+      '<div class="qi-info"><div class="qi-title">' + esc(title) + ' ' + chevron + '</div><div class="qi-sub">' + esc(sub) + '</div></div>' +
+      '<span class="status-pill ' + statusClass + '">' + (item.status === 'processing' ? '<span class="spinner"></span>' : '') + statusLabel + '</span>' +
+      (item.status === 'pending' ? '<button class="btn btn-ghost btn-sm" style="font-size:12px;" onclick="event.stopPropagation();processSingle(' + item.id + ')">Extract</button>' : '') +
+      '<button class="qi-remove" onclick="event.stopPropagation();removeItem(' + item.id + ')">✕</button>' +
+      '</div>' + bodyHtml + '</div>';
   }).join('');
 }
 
 const dz = document.getElementById('dropZone');
 dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
 dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
-dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('dragover'); if(e.dataTransfer.files[0]) addImageItem(e.dataTransfer.files[0]); });
+dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('dragover'); if (e.dataTransfer.files[0]) addImageItem(e.dataTransfer.files[0]); });
 
 renderQueue();
 </script>
