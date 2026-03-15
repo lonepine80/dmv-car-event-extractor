@@ -297,15 +297,19 @@ async function extractEvents(item) {
         'anthropic-version': '2023-06-01',
         'anthropic-dangerous-direct-browser-calls': 'true'
       },
-      body: JSON.stringify({ model: 'claude-sonnet-4-20250514', max_tokens: 4000, messages: [{ role: 'user', content: userContent }] })
+      body: JSON.stringify({ model: 'claude-sonnet-4-6', max_tokens: 4000, messages: [{ role: 'user', content: userContent }] })
     });
   } catch(networkErr) {
-    throw new Error('Network error — check your connection or CORS settings.');
+    console.error('Fetch failed:', networkErr);
+    throw new Error('Network error: ' + networkErr.message + '. This may be a CORS issue — try opening the browser console (F12) for details.');
   }
 
-  const data = await resp.json();
+  let data;
+  try { data = await resp.json(); } catch(e) { throw new Error('HTTP ' + resp.status + ' — could not parse response body.'); }
+  console.log('API response status:', resp.status, 'body:', JSON.stringify(data).substring(0, 300));
   if (!resp.ok) {
     const msg = data?.error?.message || data?.error?.type || ('HTTP ' + resp.status);
+    console.error('API error:', JSON.stringify(data));
     throw new Error(msg);
   }
   const raw = data.content.map(b => b.text || '').join('');
